@@ -7,26 +7,10 @@ Without AUDIO_FILE it embeds a synthetic 12 s chirp, which only checks shapes.
 With a real bird recording it also prints the model's top species guesses.
 """
 
-import ctypes
-import glob
 import sys
-import sysconfig
 import time
 
-
-def preload_cusolver():
-    """Work around TensorFlow 2.21 wheels missing nvidia/cusolver in their runpath.
-
-    Without this TF cannot dlopen libcusolver.so.11, skips the GPU, and
-    perch-hoplite silently falls back to the perch_v2_cpu model.
-    """
-    libs = glob.glob(sysconfig.get_paths()["purelib"] + "/nvidia/cusolver/lib/libcusolver.so.*")
-    if libs:
-        ctypes.CDLL(libs[0])
-
-
-preload_cusolver()
-
+import gpu_setup  # noqa: F401  (must come before TensorFlow)
 import numpy as np  # noqa: E402
 import tensorflow as tf  # noqa: E402
 from perch_hoplite.zoo import model_configs  # noqa: E402
