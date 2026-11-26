@@ -2,3 +2,14 @@ perch-hoplite[tf-cuda]==1.0.2
 # cuDNN >= 9.4 has no working conv kernels for Pascal GPUs (GTX 10xx): autotuning
 # fails with "No valid config found". 9.3.0.75 is what TensorFlow 2.21 is built against.
 nvidia-cudnn-cu12==9.3.0.75
+
+# Search, GUI, plots. Installing these left TensorFlow's numpy/protobuf versions unchanged
+# (verified with experiments/perch_smoke_test.py on the GPU, 2026-11-26).
+faiss-cpu==1.16.0
+streamlit==1.67.0
+matplotlib==3.11.2
+requests==2.34.2   # xeno-canto download script
+
+# Dev tools
+pytest==9.2.0
+ruff==0.17.6

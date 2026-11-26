@@ -12,7 +12,7 @@ import csv
 import sys
 from pathlib import Path
 
-import gpu_setup  # noqa: F401  (must come before TensorFlow)
+import birdid.embedding.gpu  # noqa: F401  (must come before TensorFlow)
 import librosa  # noqa: E402
 import numpy as np  # noqa: E402
 from perch_hoplite.zoo import model_configs  # noqa: E402

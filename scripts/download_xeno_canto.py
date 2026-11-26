@@ -1,8 +1,8 @@
 """Download bird recordings and their metadata from the xeno-canto API v3.
 
 Usage:
-    .venv/bin/python experiments/xeno_canto_download.py "Turdus merula" --max 50
-    .venv/bin/python experiments/xeno_canto_download.py --species-file experiments/species_central_europe_50.txt
+    .venv/bin/python scripts/download_xeno_canto.py "Turdus merula" --max 50
+    .venv/bin/python scripts/download_xeno_canto.py --species-file scripts/species_central_europe_50.txt
 
 Reads the API key from XC_API_KEY (environment or the gitignored .env file).
 Audio goes to <out>/audio/XC<id>.<ext>, metadata is appended to <out>/metadata.csv.

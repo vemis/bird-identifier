@@ -10,7 +10,7 @@ With a real bird recording it also prints the model's top species guesses.
 import sys
 import time
 
-import gpu_setup  # noqa: F401  (must come before TensorFlow)
+import birdid.embedding.gpu  # noqa: F401  (must come before TensorFlow)
 import numpy as np  # noqa: E402
 import tensorflow as tf  # noqa: E402
 from perch_hoplite.zoo import model_configs  # noqa: E402

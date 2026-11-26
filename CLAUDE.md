@@ -10,25 +10,38 @@ The course is graded on retrieval concepts, not on ML or front-end work. Prefer 
 
 ## Status
 
-Early stage: the environment is set up, Perch 2.0 runs and the reference dataset is downloaded; no embedding, index or app code, lint or tests yet. When you add them, record the exact commands here, including how to run a single test. Concept tests and throwaway scripts go in `experiments/`.
+Phase 0 of `docs/project_structure_plan.md` is done: the environment is set up, Perch 2.0 runs, the reference dataset is downloaded, and the installable package `birdid` (`src/` layout) exists with tooling, but it holds no embedding, index or app code yet. Record new commands here. Concept tests and throwaway scripts go in `experiments/` (excluded from ruff); pipeline scripts go in `scripts/`.
 
 ### Environment
 
 ```bash
 sudo apt-get install libsndfile1 ffmpeg     # system packages (both installed)
 python3 -m venv .venv                       # system Python 3.13; perch-hoplite needs >=3.10,<3.15
-.venv/bin/pip install -r requirements.txt   # perch-hoplite[tf-cuda] + pinned cuDNN, ~7.5 GB
+.venv/bin/pip install -r requirements.txt   # pinned: perch-hoplite[tf-cuda], cuDNN, faiss-cpu, streamlit, pytest, ruff; ~7.5 GB
+.venv/bin/pip install -e .                  # the birdid package (src/birdid), editable
 .venv/bin/python experiments/perch_smoke_test.py [AUDIO_FILE]   # load Perch 2.0, embed, print top species
 .venv/bin/python experiments/classify_recordings.py 1090502 1104910   # Perch's classifier vs. metadata label, per xeno-canto id
-.venv/bin/python experiments/xeno_canto_download.py --species-file experiments/species_central_europe_50.txt --max 50   # needs XC_API_KEY in .env
+.venv/bin/python scripts/download_xeno_canto.py --species-file scripts/species_central_europe_50.txt --max 50   # DO NOT RUN: no new downloads (see below); kept for reference
 ```
+
+```bash
+.venv/bin/pytest                                   # all tests except those marked `model` (skipped by default)
+.venv/bin/pytest tests/test_import.py::test_package_imports   # a single test
+.venv/bin/pytest -m model                          # only the slow TensorFlow/Perch tests
+.venv/bin/ruff check                               # lint (line length 120, experiments/ excluded)
+```
+
+When adding dependencies, dry-run first (`pip install --dry-run ...`): TensorFlow 2.21 breaks if numpy or protobuf move. Re-run the smoke test afterwards and pin the versions in `requirements.txt`.
+
+**Do not download any datasets.** Work only with the datasets already in `datasets/` (owner's decision, 2026-11-26). Do not run `scripts/download_xeno_canto.py` or fetch audio from anywhere else; the notes below only document how the existing data was made.
 
 The xeno-canto download writes `datasets/xeno-canto/audio/XC<id>.<mp3|wav>` and appends to `datasets/xeno-canto/metadata.csv` (licence, recordist, upload date, background species `also`); it resumes by skipping known ids. The API lists newest uploads first, so the script fetches all matches (`area:europe len:5-60`, quality A then B), shuffles them with a fixed seed and takes at most `--per-recordist` (default 3) per recordist and species, relaxing the cap only when a species has too few recordists. `datasets/xeno-canto-blackbird-test/` is an earlier unbalanced test download (44 of 50 from one recordist); do not mix it in. The tag `since:YYYY-MM-DD` filters by upload date and is how to select post-model-release test recordings; `uploaded:` is rejected by API v3. API v3 has no strict rate limit (per its docs), but responses can take 25–35 s each, so a full 50×50 download runs for many hours; the script retries failed requests with backoff. `per_page` accepts 50–500. Restricted species have `file` redacted and are skipped. The API docs ask not to publish the key: it lives only in the gitignored `.env`.
 
-Current dataset (`datasets/xeno-canto/`, verified complete on 2026-10-28): the 50 species in `experiments/species_central_europe_50.txt` × 50 recordings = 2,500 files, 4.3 GB, 22 h of audio (5–59 s each, median 31 s). It has 2,205 quality-A and 295 quality-B recordings, 2,092 mp3 and 408 wav files (decode both), and 29–42 recordists per species. It is both the reference collection and the source of test queries (decided; no separate test download). Only 303 recordings were uploaded after August 2025, unevenly spread across species.
+Current dataset (`datasets/xeno-canto/`, verified complete on 2026-10-28): the 50 species in `scripts/species_central_europe_50.txt` × 50 recordings = 2,500 files, 4.3 GB, 22 h of audio (5–59 s each, median 31 s). It has 2,205 quality-A and 295 quality-B recordings, 2,092 mp3 and 408 wav files (decode both), and 29–42 recordists per species. It is both the reference collection and the source of test queries (decided; no separate test download). Only 303 recordings were uploaded after August 2025, unevenly spread across species.
 
 GPU quirks on this machine (GTX 1050, 4 GB, compute capability 6.1, driver 550 / CUDA 12.4):
-- TensorFlow 2.21's wheel runpath omits `nvidia/cusolver/lib`, so TF skips the GPU and `perch_v2` silently loads the CPU variant. `experiments/gpu_setup.py` preloads `libcusolver.so.*` with `ctypes.CDLL` on import; import it before TensorFlow in every script that should use the GPU.
+- TensorFlow 2.21's wheel runpath omits `nvidia/cusolver/lib`, so TF skips the GPU and `perch_v2` silently loads the CPU variant. `birdid.embedding.gpu` preloads `libcusolver.so.*` with `ctypes.CDLL` on import; import it before TensorFlow in every script that should use the GPU. Keep `birdid/embedding/__init__.py` free of TensorFlow imports, or the preload comes too late.
+- perch-hoplite's `zoo_interface.py` peak-normalizes frames with `np.divide(..., where=peak > 0)` and no `out`, so an all-zero (silent) window holds uninitialized memory instead of zeros (it warns about this). Handle silent windows before embedding.
 - cuDNN 9.27 fails conv autotuning on Pascal ("No valid config found"); `requirements.txt` pins `nvidia-cudnn-cu12==9.3.0.75`.
 - The first `embed()` call takes ~15–20 s (XLA compilation); later calls take ~0.08 s per 12 s clip.
 

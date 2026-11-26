@@ -1,6 +1,6 @@
 # Project structure plan for bird-identifier
 
-**Status: proposal (2026-11-26), not adopted yet.** A possible structure to reference when building the system. Nothing in it is implemented; where it differs from `CLAUDE.md` (e.g. `knn` also returning distances), `CLAUDE.md` is authoritative until the plan is adopted.
+**Status: proposal (2026-11-26). Phase 0 (package skeleton, dependencies, tooling) is done; nothing else in it is implemented yet.** A possible structure to reference when building the system. Where it differs from `CLAUDE.md` (e.g. `knn` also returning distances), `CLAUDE.md` is authoritative until the plan is adopted.
 
 ## Guiding principles
 
@@ -24,7 +24,7 @@ bird-identifier/
 │   │   ├── audio.py            # decode mp3/wav/uploaded bytes → 32 kHz mono float32; pad clips < 5 s
 │   │   └── split.py            # train/val/test split by recording, grouped by recordist, stratified by species
 │   ├── embedding/
-│   │   ├── gpu.py              # today's experiments/gpu_setup.py
+│   │   ├── gpu.py              # GPU workaround (exists since Phase 0)
 │   │   ├── model.py            # load Perch once; embed(audio) → (n_windows, 1536) L2-normalized
 │   │   └── store.py            # EmbeddingStore: vectors + window→recording map + window offsets; save/load
 │   ├── search/

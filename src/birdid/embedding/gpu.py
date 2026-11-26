@@ -1,4 +1,4 @@
-"""Import this before TensorFlow to make the GPU usable on this machine."""
+"""Import this before TensorFlow to make the GPU usable on this machine (GTX 1050, TF 2.21)."""
 
 import ctypes
 import glob
