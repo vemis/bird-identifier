@@ -30,6 +30,27 @@ SILENCE_PEAK = 1e-4
 
 SEED = 20261126
 
+# xeno-canto API v3 download (scripts/download_xeno_canto.py). These document how
+# datasets/xeno-canto was made; the owner's rule is not to download any more data.
+ENV_FILE = REPO_ROOT / ".env"  # gitignored; holds XC_API_KEY=...
+XC_API_KEY_VAR = "XC_API_KEY"
+XC_API_URL = "https://xeno-canto.org/api/3/recordings"
+XC_PER_PAGE = 500  # the API accepts 50-500
+XC_REQUEST_PAUSE_S = 1.0  # be polite: one request at a time with a short pause
+XC_SEARCH_TIMEOUT_S = 120  # search responses can take 25-35 s
+XC_AUDIO_TIMEOUT_S = 180
+XC_RETRY_ATTEMPTS = 5
+XC_RETRY_BACKOFF_S = 30  # wait backoff * attempt before retrying
+XC_METADATA_FIELDS = ["id", "gen", "sp", "ssp", "en", "type", "sex", "stage", "q", "length",
+                      "date", "uploaded", "rec", "cnt", "loc", "lat", "lon", "also", "lic",
+                      "url", "file_name"]
+# Download defaults; the current dataset was made with these.
+XC_MAX_PER_SPECIES = 50
+XC_PER_RECORDIST = 3
+XC_FILTERS = "area:europe len:5-60"
+XC_QUALITIES = "A,B"
+XC_DOWNLOAD_SEED = 0  # not SEED: changing it would select a different dataset
+
 
 def embeddings_name(hop_s: float = HOP_S) -> str:
     """Base file name of an embedding set, e.g. 'perch_v2' or 'perch_v2_hop2.5'."""

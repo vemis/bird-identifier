@@ -25,27 +25,20 @@ from pathlib import Path
 
 import requests
 
-API_URL = "https://xeno-canto.org/api/3/recordings"
-REPO_ROOT = Path(__file__).resolve().parent.parent
-PAUSE_S = 1.0  # be polite: one request at a time with a short pause
-
-FIELDS = ["id", "gen", "sp", "ssp", "en", "type", "sex", "stage", "q", "length",
-          "date", "uploaded", "rec", "cnt", "loc", "lat", "lon", "also", "lic",
-          "url", "file_name"]
+from birdid import config
 
 
 def api_key():
-    if "XC_API_KEY" in os.environ:
-        return os.environ["XC_API_KEY"]
-    env = REPO_ROOT / ".env"
-    if env.exists():
-        for line in env.read_text().splitlines():
-            if line.startswith("XC_API_KEY="):
+    if config.XC_API_KEY_VAR in os.environ:
+        return os.environ[config.XC_API_KEY_VAR]
+    if config.ENV_FILE.exists():
+        for line in config.ENV_FILE.read_text().splitlines():
+            if line.startswith(config.XC_API_KEY_VAR + "="):
                 return line.split("=", 1)[1].strip()
-    raise SystemExit("XC_API_KEY not set (environment or .env)")
+    raise SystemExit(f"{config.XC_API_KEY_VAR} not set (environment or {config.ENV_FILE.name})")
 
 
-def get(session, url, params, timeout, attempts=5):
+def get(session, url, params, timeout, attempts=config.XC_RETRY_ATTEMPTS):
     """GET with retries: the server is sometimes very slow or briefly fails."""
     for attempt in range(1, attempts + 1):
         try:
@@ -55,7 +48,7 @@ def get(session, url, params, timeout, attempts=5):
         except requests.RequestException as e:
             if attempt == attempts:
                 raise
-            wait = 30 * attempt
+            wait = config.XC_RETRY_BACKOFF_S * attempt
             print(f"  {e.__class__.__name__}: {e}; retry {attempt}/{attempts - 1} in {wait} s")
             time.sleep(wait)
 
@@ -64,13 +57,14 @@ def search(session, query, key):
     """Return all recording dicts matching the query, following pagination."""
     recs, page = [], 1
     while True:
-        r = get(session, API_URL, {"query": query, "key": key, "page": page, "per_page": 500}, timeout=120)
+        r = get(session, config.XC_API_URL, {"query": query, "key": key, "page": page, "per_page": config.XC_PER_PAGE},
+                timeout=config.XC_SEARCH_TIMEOUT_S)
         data = r.json()
         recs.extend(data["recordings"])
         if page >= int(data["numPages"]):
             return recs
         page += 1
-        time.sleep(PAUSE_S)
+        time.sleep(config.XC_REQUEST_PAUSE_S)
 
 
 def select(candidates, n, per_recordist, already):
@@ -103,13 +97,14 @@ def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("species", nargs="*", help='scientific names, e.g. "Turdus merula"')
     p.add_argument("--species-file", type=Path, help="file with one scientific name per line (# comments)")
-    p.add_argument("--max", type=int, default=50, help="recordings per species (default: %(default)s)")
-    p.add_argument("--per-recordist", type=int, default=3, help="soft cap per recordist and species (default: %(default)s)")
-    p.add_argument("--filters", default="area:europe len:5-60",
+    p.add_argument("--max", type=int, default=config.XC_MAX_PER_SPECIES, help="recordings per species (default: %(default)s)")
+    p.add_argument("--per-recordist", type=int, default=config.XC_PER_RECORDIST,
+                   help="soft cap per recordist and species (default: %(default)s)")
+    p.add_argument("--filters", default=config.XC_FILTERS,
                    help="extra xeno-canto search tags, quality is added per tier (default: %(default)s)")
-    p.add_argument("--qualities", default="A,B", help="quality tiers in order of preference (default: %(default)s)")
-    p.add_argument("--seed", type=int, default=0)
-    p.add_argument("--out", type=Path, default=REPO_ROOT / "datasets" / "xeno-canto")
+    p.add_argument("--qualities", default=config.XC_QUALITIES, help="quality tiers in order of preference (default: %(default)s)")
+    p.add_argument("--seed", type=int, default=config.XC_DOWNLOAD_SEED, help="shuffle seed (default: %(default)s)")
+    p.add_argument("--out", type=Path, default=config.XC_DIR)
     args = p.parse_args()
 
     species = list(args.species)
@@ -132,7 +127,7 @@ def main():
     session = requests.Session()
     rng = random.Random(args.seed)
     with meta_path.open("a", newline="") as f:
-        writer = csv.DictWriter(f, fieldnames=FIELDS)
+        writer = csv.DictWriter(f, fieldnames=config.XC_METADATA_FIELDS)
         if not existing:
             writer.writeheader()
 
@@ -151,7 +146,7 @@ def main():
                         if rec["id"] not in known and rec.get("file", "").startswith("http")]
                 rng.shuffle(tier)
                 candidates += tier
-                time.sleep(PAUSE_S)
+                time.sleep(config.XC_REQUEST_PAUSE_S)
             chosen = select(candidates, missing, args.per_recordist, Counter(row["rec"] for row in have))
             print(f"{name}: {len(candidates)} candidates, downloading {len(chosen)}"
                   f" from {len({rec['rec'] for rec in chosen})} recordists")
@@ -160,12 +155,12 @@ def main():
                 ext = Path(rec["file-name"]).suffix.lower() or ".mp3"
                 target = audio_dir / f"XC{rec['id']}{ext}"
                 if not target.exists():
-                    time.sleep(PAUSE_S)
-                    r = get(session, rec["file"], {"key": key}, timeout=180)
+                    time.sleep(config.XC_REQUEST_PAUSE_S)
+                    r = get(session, rec["file"], {"key": key}, timeout=config.XC_AUDIO_TIMEOUT_S)
                     tmp = target.with_suffix(target.suffix + ".part")
                     tmp.write_bytes(r.content)
                     tmp.rename(target)
-                row = {k: rec.get(k, "") for k in FIELDS}
+                row = {k: rec.get(k, "") for k in config.XC_METADATA_FIELDS}
                 row["also"] = ";".join(rec.get("also") or [])
                 row["file_name"] = target.name
                 writer.writerow(row)
