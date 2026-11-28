@@ -16,6 +16,12 @@ where = ["src"]
 testpaths = ["tests"]
 markers = ["model: needs TensorFlow/Perch (slow, GPU)"]
 addopts = "-m 'not model'"
+# librosa imports audioread, which warns about the aifc/sunau backports on Python 3.13
+filterwarnings = [
+    "ignore::DeprecationWarning:audioread",
+    # numpy warns on every np.divide(where=...) without out= in hoplite; we drop silent windows before it
+    "ignore:'where' used without 'out':UserWarning",
+]
 
 [tool.ruff]
 line-length = 120

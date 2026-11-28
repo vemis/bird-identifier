@@ -1,6 +1,6 @@
 # Project structure plan for bird-identifier
 
-**Status: proposal (2026-11-26). Phase 0 (package skeleton, dependencies, tooling) is done; nothing else in it is implemented yet.** A possible structure to reference when building the system. Where it differs from `CLAUDE.md` (e.g. `knn` also returning distances), `CLAUDE.md` is authoritative until the plan is adopted.
+**Status: proposal (2026-11-26). Phase 0 (package skeleton, dependencies, tooling) and Phase 1 (data and embeddings) are done.** A possible structure to reference when building the system. Where it differs from `CLAUDE.md` (e.g. `knn` also returning distances), `CLAUDE.md` is authoritative until the plan is adopted.
 
 ## Guiding principles
 
