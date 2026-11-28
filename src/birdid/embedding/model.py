@@ -12,6 +12,7 @@ import numpy as np
 import birdid.embedding.gpu  # noqa: F401  GPU preload; TensorFlow is only imported later, in PerchEmbedder
 from birdid import config
 from birdid.data import audio as audio_lib
+from birdid.search.distance import l2_normalize
 
 
 @dataclasses.dataclass
@@ -28,10 +29,6 @@ class WindowEmbeddings:
     @property
     def n_silent(self) -> int:
         return self.n_windows - len(self.vectors)
-
-
-def l2_normalize(x: np.ndarray) -> np.ndarray:
-    return (x / np.linalg.norm(x, axis=-1, keepdims=True)).astype(np.float32)
 
 
 class PerchEmbedder:
