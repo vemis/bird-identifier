@@ -10,7 +10,7 @@ The course is graded on retrieval concepts, not on ML or front-end work. Prefer 
 
 ## Status
 
-Phases 0–2 of `docs/project_structure_plan.md` are done: the environment, the installable package `birdid` (`src/` layout) with tooling, the data and embedding layer (`birdid.config`, `birdid.data`, `birdid.embedding`) with all recordings embedded (see Embeddings below), and the exact search core (`birdid.search`: distance, `Index` interface, `SequentialScan`; see Search below). No split, aggregation, library index, evaluation or app code yet. Record new commands here. Concept tests and throwaway scripts go in `experiments/` (excluded from ruff); pipeline scripts go in `scripts/`.
+Phases 0–3 of `docs/project_structure_plan.md` are done: the environment, the installable package `birdid` (`src/` layout) with tooling, the data and embedding layer (`birdid.config`, `birdid.data`, `birdid.embedding`) with all recordings embedded (see Embeddings below), the exact search core (`birdid.search`: distance, `Index` interface, `SequentialScan`; see Search below), and recording-level retrieval with its evaluation (`birdid.data.split`, `birdid.search.aggregation`, `birdid.engine`, `birdid.evaluation`; see Split and Retrieval below). No library index, relevance feedback or app code yet. Record new commands here. Concept tests and throwaway scripts go in `experiments/` (excluded from ruff); pipeline scripts go in `scripts/`.
 
 ### Environment
 
@@ -37,9 +37,15 @@ python3 -m venv .venv                       # system Python 3.13; perch-hoplite 
 .venv/bin/python scripts/embed_dataset.py --hop 2.5    # denser windows -> perch_v2_hop2.5.* (for index scaling tests)
 .venv/bin/python experiments/inspect_embeddings.py     # sanity checks + leave-one-recording-out 1-NN preview
 .venv/bin/python experiments/sequential_baseline.py    # exact-search reference numbers (time, distance computations)
+.venv/bin/python scripts/make_split.py                 # create datasets/splits/split.json once (refuses to overwrite; --force)
+.venv/bin/python scripts/evaluate_retrieval.py         # val queries, mean/hausdorff/pooled, k_windows=200 -> results/
+.venv/bin/python scripts/evaluate_retrieval.py --k-windows 200 10 25 50 100 500   # plus a k sweep and map_vs_k_val.png
+.venv/bin/python scripts/evaluate_retrieval.py --aggregation pooled --vote-m 5 --max-results 100   # other flags
 ```
 
-The fast tests cover audio framing, the store, metadata, the distance functions, the index contract (`tests/test_index_contract.py`: every index in its `INDEX_FACTORIES` must pass it; Phase 4 adds the FAISS indexes there) and `SequentialScan` on synthetic data, plus one check over all real windows if the embeddings exist; `tests/test_dataset.py` checks the real dataset and skips if it is absent. `tests/test_model.py` (`-m model`) needs the GPU free: TensorFlow takes the whole 4 GB card, so it cannot run while another TF process (e.g. `embed_dataset.py`) is running.
+`results/` is gitignored (local only, owner's decision 2026-11-30); the scripts recreate it, and the key numbers are recorded in this file. `evaluate_retrieval.py --split test` refuses to run without `--final`: **the test split is evaluated only once, in Phase 9**, with the parameters frozen on validation.
+
+The fast tests cover audio framing, the store, metadata, the distance functions, the index contract (`tests/test_index_contract.py`: every index in its `INDEX_FACTORIES` must pass it; Phase 4 adds the FAISS indexes there), `SequentialScan`, the split, aggregation, metrics and the engine on synthetic data, plus checks over all real windows and the real split if they exist; `tests/test_dataset.py` checks the real dataset and skips if it is absent. `tests/test_model.py` (`-m model`) needs the GPU free: TensorFlow takes the whole 4 GB card, so it cannot run while another TF process (e.g. `embed_dataset.py`) is running.
 
 When adding dependencies, dry-run first (`pip install --dry-run ...`): TensorFlow 2.21 breaks if numpy or protobuf move. Re-run the smoke test afterwards and pin the versions in `requirements.txt`.
 
@@ -69,6 +75,30 @@ Windows: 1–12 per recording (median 6); 17 silent windows dropped (peak after 
 - `sequential.py`: `SequentialScan`, the exact ground truth; nothing precomputed, N distances per query.
 
 Baseline on the real store (`experiments/sequential_baseline.py`, 2026-11-28): 14,829 distance computations per query window; one `knn` call takes 5.7 ms median (memory-bound: it streams all 91 MB of vectors), while `knn_batch` amortises that to 5.2 / 0.73 / 0.38 ms per window for batches of 6 / 64 / 500; all 14,829 windows as queries take 5.9 s (2.2·10⁸ distances).
+
+### Split
+
+`datasets/splits/split.json` (created 2026-11-30 by `scripts/make_split.py`, seed `config.SEED` = 20261126): the 2,499 recordings with windows, split by recording and **grouped by recordist across all species** (all of a recordist's recordings on one side; this also keeps XC721682/XC721683 together), stratified by species towards 30/10/10 of 50. Greedy: recordists shuffled with the seed, placed largest first on the side that least increases the squared deviation of per-species counts from their targets. Result: reference 1,507 recordings (8,929 windows, 147 recordists), val 501 (2,950 windows, 142), test 491 (2,950 windows, 144); per species 28–33 / 9–11 / 8–11, max deviation from target 3 (Carduelis carduelis). XC1149759 is listed as excluded. The file also stores per-species counts; load with `Split.load()`, ids with `split.ids("reference" | "val" | "test")`.
+
+### Retrieval
+
+- `birdid.search.aggregation`: per-window kNN hits → ranked recordings. `mean` (default) approximates the mean-of-nearest-window set distance: for each query window, a recording's distance is its nearest window in that window's k-list, or the window's k-th distance if absent (the cap, a lower bound); scores are the mean over query windows. `hausdorff` takes the max. `pooled`: each recording and the query become one normalized mean vector, searched in a second index. None of these set distances is a metric; only the window distance inside the index needs to be. `species_vote`: weight 1/rank over the top m recordings, shares sum to 1, ties go to the species ranked earlier.
+- `birdid.engine.SearchEngine(store, index, metadata, aggregation, k_windows=200, vote_m=10, max_results=100)`: builds the index on the reference store (for `pooled`, an index of the same type on pooled vectors) and `search_vectors(query_windows)` returns a `SearchResult` (ranked xeno-canto ids, scores, species vote, window hits, summed stats). Every aggregation returns at most `max_results` = 100 recordings, so truncated metrics are comparable across aggregations.
+- `birdid.evaluation.metrics`: a result is relevant if it has the query's species (main label only; background species `also` are ignored, a possible extension). R = relevant recordings in the whole reference set (~30). AP is truncated and divided by R, so never-retrieved relevant recordings count as misses; P@k counts missing ranks as misses; R-precision, reciprocal rank, 11-point interpolated PR (levels beyond the reached recall get 0), top-k species accuracy, per-species means and a confusion matrix.
+
+First validation results (2026-11-30, `SequentialScan`, 501 queries vs 1,507 reference recordings; `results/retrieval_val_summary.json`, `pr_val.png`, `map_vs_k_val.png`). **Caveat: Perch was trained largely on xeno-canto, so these absolute numbers are likely inflated.**
+
+| aggregation | mAP | P@1 | P@10 | R-prec | species top-1 / top-3 | distances per query |
+|---|---|---|---|---|---|---|
+| mean, k=200 | 0.753 | 0.932 | 0.894 | 0.719 | 0.946 / 0.974 | 52,576 (≈ 5.9 windows × 8,929) |
+| hausdorff, k=200 | 0.623 | 0.822 | 0.756 | 0.612 | 0.852 / 0.918 | 52,576 |
+| pooled | 0.767 | 0.932 | 0.899 | 0.727 | 0.938 / 0.974 | 1,507 |
+| random ranking | ≈ 0.020 | | | | 0.020 | |
+
+- `k_windows` limits recall, not precision: mean-aggregation mAP is 0.247 / 0.387 / 0.528 / 0.673 / 0.753 / 0.755 at k = 10 / 25 / 50 / 100 / 200 / 500, while P@1 and species accuracy hardly change. With k = 50 only a few dozen recordings become candidates, so k = 200 (saturated) is the default.
+- Pooled matches mean aggregation (slightly higher mAP, slightly lower species top-1) with ~35× fewer distance computations. Hausdorff is clearly worse: one noisy query window dominates the max.
+- Weakest species (mean, AP): Columba palumbus 0.46, Passer montanus and Coccothraustes coccothraustes 0.56; most frequent confusion Passer montanus → Passer domesticus (3 queries). One-window queries: mAP 0.73 vs 0.77 for ≥ 6 windows.
+- The primary aggregation is not frozen yet; that happens in Phase 8 on validation.
 
 GPU quirks on this machine (GTX 1050, 4 GB, compute capability 6.1, driver 550 / CUDA 12.4):
 - TensorFlow 2.21's wheel runpath omits `nvidia/cusolver/lib`, so TF skips the GPU and `perch_v2` silently loads the CPU variant. `birdid.embedding.gpu` preloads `libcusolver.so.*` with `ctypes.CDLL` on import; import it before TensorFlow in every script that should use the GPU. Keep `birdid/embedding/__init__.py` free of TensorFlow imports, or the preload comes too late.
@@ -106,6 +136,6 @@ query audio ──▶ same windowing + model ──▶ query vector(s) ──▶
 
 - **Retrieval quality** uses species labels: P@k, mAP, precision-recall curves, top-k species accuracy, and mAP after feedback rounds (with a simulated user).
 - **Index quality** uses the sequential-scan kNN as ground truth, not the labels: recall vs. exact kNN, distance computations per query, query time.
-- **Split train/test by recording**, ideally by recordist or location. Windows from one recording must never be on both sides.
+- **Split train/test by recording**, grouped by recordist (done: `datasets/splits/split.json`, reference/val/test). Windows from one recording must never be on both sides. The test split is touched only in Phase 9 (`--final`).
 - **Test data come from the local dataset** (`datasets/xeno-canto/`), split off by recording as above (decided). Known caveat: Perch and BirdNET were trained largely on xeno-canto, so most of these recordings were probably seen by the model and absolute retrieval numbers are likely inflated. State this when reporting results. It matters less for index quality, which is measured against the exact kNN rather than the labels.
 - Tune parameters (feedback weights, number of pivots, candidate counts) on a validation set of queries, and report final numbers on separate test queries.
