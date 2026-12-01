@@ -1,6 +1,6 @@
 # Project structure plan for bird-identifier
 
-**Status: proposal (2026-11-26). Phases 0 (package skeleton, dependencies, tooling), 1 (data and embeddings), 2 (exact search core) and 3 (split, aggregation, retrieval evaluation) are done.** A possible structure to reference when building the system. Where it differs from `CLAUDE.md`, `CLAUDE.md` is authoritative (the `knn` interface returning distances is now adopted there).
+**Status: proposal (2026-11-26). Phases 0 (package skeleton, dependencies, tooling), 1 (data and embeddings), 2 (exact search core), 3 (split, aggregation, retrieval evaluation) and 4 (FAISS indexes, index evaluation) are done.** A possible structure to reference when building the system. Where it differs from `CLAUDE.md`, `CLAUDE.md` is authoritative (the `knn` interface returning distances is now adopted there).
 
 ## Guiding principles
 
