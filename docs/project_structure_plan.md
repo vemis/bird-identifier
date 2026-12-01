@@ -1,10 +1,10 @@
 # Project structure plan for bird-identifier
 
-**Status: proposal (2026-11-26). Phases 0 (package skeleton, dependencies, tooling), 1 (data and embeddings), 2 (exact search core), 3 (split, aggregation, retrieval evaluation) and 4 (FAISS indexes, index evaluation) are done.** A possible structure to reference when building the system. Where it differs from `CLAUDE.md`, `CLAUDE.md` is authoritative (the `knn` interface returning distances is now adopted there).
+**Status: proposal (2026-11-26). Phases 0 (package skeleton, dependencies, tooling), 1 (data and embeddings), 2 (exact search core), 3 (split, aggregation, retrieval evaluation) and 4 (FAISS indexes, index evaluation) are done. Phase 5 (relevance feedback) is dropped: the application has no user feedback (owner's decision, 2026-12-01).** A possible structure to reference when building the system. Where it differs from `CLAUDE.md`, `CLAUDE.md` is authoritative (the `knn` interface returning distances is now adopted there).
 
 ## Guiding principles
 
-1. **The model is touched once.** Only the embedding layer imports TensorFlow and Perch. Its output is a file of vectors. Indexes, aggregation, feedback, evaluation and tests all work on NumPy arrays. So tests and evaluation run in seconds without the GPU, and the retrieval logic, which is what the course grades, is visibly separate from the model.
+1. **The model is touched once.** Only the embedding layer imports TensorFlow and Perch. Its output is a file of vectors. Indexes, aggregation, evaluation and tests all work on NumPy arrays. So tests and evaluation run in seconds without the GPU, and the retrieval logic, which is what the course grades, is visibly separate from the model.
 2. **One installable package, several thin entry points.** All logic lives in `src/birdid/`. Scripts, the Streamlit app and the tests only call into it. An editable install (`pip install -e .`) removes the need for `sys.path` hacks.
 3. **Layers stay apart:** audio → window vectors → index (window level) → aggregation (recording level) → engine → GUI or evaluation. Each layer only knows about the one below it.
 
@@ -33,14 +33,12 @@ bird-identifier/
 │   │   ├── sequential.py       # SequentialScan: exact, the ground truth
 │   │   ├── faiss_indexes.py    # FAISS wrappers (HNSW, IVF, …), read FAISS's own ndis counters
 │   │   ├── registry.py         # name → (class, default params); feeds the GUI selector and evaluation
-│   │   ├── aggregation.py      # window hits → ranked recordings; species vote
-│   │   └── feedback.py         # Rocchio query shift
-│   ├── engine.py               # SearchEngine facade: query → results; apply feedback → re-query
+│   │   └── aggregation.py      # window hits → ranked recordings; species vote
+│   ├── engine.py               # SearchEngine facade: query audio or vectors → results
 │   └── evaluation/
 │       ├── metrics.py          # P@k, AP/mAP, PR curve, top-k species accuracy, recall@k vs exact
 │       ├── retrieval.py        # label-based quality over a query set
-│       ├── indexes.py          # recall vs SequentialScan, distance computations, time; parameter sweeps
-│       └── feedback_sim.py     # simulated user: same species = 👍, others = 👎, n rounds
+│       └── indexes.py          # recall vs SequentialScan, distance computations, time; parameter sweeps
 │
 ├── scripts/                    # CLI entry points, ~30–80 lines each, no logic of their own
 │   ├── download_xeno_canto.py  # moved from experiments/ (a real pipeline step)
@@ -57,7 +55,6 @@ bird-identifier/
 │   ├── test_distance.py
 │   ├── test_indexes.py         # every registered index vs SequentialScan: shapes, recall, stats filled
 │   ├── test_aggregation.py
-│   ├── test_feedback.py
 │   ├── test_metrics.py         # small hand-computed examples
 │   └── test_split.py           # no recording or recordist on both sides; all species in every split
 │
@@ -100,14 +97,11 @@ This differs from CLAUDE.md in one way: `knn` also returns **distances**, becaus
 - **Pooled vector:** the mean of a recording's windows, normalised. This is the alternative representation; comparing the two is a nice retrieval-concept result.
 - **Species vote:** a vote over the top recordings, weighted by distance, giving a ranked list of species.
 
-**`search/feedback.py`: Rocchio.** `rocchio(query_windows, liked, disliked, α, β, γ)`. Each liked or disliked recording is represented by its pooled vector, and every query window is shifted and normalised again. It's a pure function, which makes it easy to test.
-
 **`engine.py`: the single entry point** for both the GUI and the evaluation, so they can't behave differently.
 ```python
 engine = SearchEngine(store, index, aggregation="set", k_windows=50)
 res = engine.search_audio(audio)                    # embeds, then search_vectors
 res = engine.search_vectors(query_windows)          # → recordings, scores, species vote, summed stats
-res = engine.refine(res.query, liked=[...], disliked=[...])
 ```
 The evaluation calls `search_vectors` with stored test vectors, so it never loads the model.
 
@@ -115,9 +109,9 @@ The evaluation calls `search_vectors` with stored test vectors, so it never load
 
 **`app/streamlit_app.py`:**
 - **Sidebar:** index selector and its parameters (from the registry), k, and aggregation method.
-- **Main area:** upload or record audio (`st.audio_input`), then a species guess and a result list. Each result has a player for the matching segment, its species, a licence and attribution link, and 👍/👎 buttons, followed by a "Refine" button.
+- **Main area:** upload or record audio (`st.audio_input`), then a species guess and a result list. Each result has a player for the matching segment, its species, and a licence and attribution link. One query, one answer: there is no relevance feedback.
 - **Stats panel:** distance computations and time compared with the sequential scan.
-- `@st.cache_resource` holds the model, the store and the built indexes, keyed by index name and parameters. `st.session_state` holds the current query and the feedback.
+- `@st.cache_resource` holds the model, the store and the built indexes, keyed by index name and parameters. `st.session_state` holds the current query and its result.
 
 ## Expert notes
 - **Distance computations are the measure that matters.** At 16k vectors, every index answers in about a millisecond, so query time won't separate them. To show scaling, `evaluate_indexes.py` can also run on a denser windowing (e.g. a 2.5 s hop), which doubles N.
@@ -126,12 +120,20 @@ The evaluation calls `search_vectors` with stored test vectors, so it never load
 - **Results stay local** (`results/` is gitignored, owner's decision 2026-11-30): they are regenerated by the evaluation scripts, and the key numbers are recorded in CLAUDE.md.
 
 ## Build order
-1. `pyproject.toml`, `config.py`, `data/` and the embedding layer, then `embed_dataset.py`. Gate: the vectors exist on disk.
-2. `distance.py`, `base.py`, `sequential.py` and the tests. Gate: the exact search works.
-3. `split.py`, `aggregation.py`, `metrics.py` and `evaluate_retrieval.py`. Gate: the first mAP figure.
-4. `faiss_indexes.py`, the registry and `evaluate_indexes.py`. Gate: recall vs. distance computation curves.
-5. `engine.py` and the Streamlit app.
-6. `feedback.py` and `feedback_sim.py`. Gate: mAP after each feedback round.
-7. Tune on the validation split, report on the test split, then the README and presentation plots.
 
-Steps 1–4 make a complete evaluable system with no GUI, which is a safe checkpoint if time gets short.
+Each phase ends with something that can be run and checked. The evaluation code is built early (Phase 3) because it is how the core is checked and how parameters are chosen; only the final test-split numbers wait until the end.
+
+- **Phase 0 – Housekeeping.** `pyproject.toml`, faiss-cpu, streamlit, pytest, ruff, matplotlib; `gpu.py` into the package; the download script into `scripts/`. Gate: `pip install -e .` works, pytest runs and `ruff check` passes. *Done.*
+- **Phase 1 – Data and embeddings.** `config.py`, `data/metadata.py`, `data/audio.py`, `embedding/model.py`, `embedding/store.py`, `scripts/embed_dataset.py`. Gate: the vector file exists; vectors have unit length, window counts ≈ duration ÷ 5, neighbouring windows are close. *Done.*
+- **Phase 2 – Exact search core.** `distance.py` with the counter, the `Index` base class, `SequentialScan` and their tests. Gate: a stored window finds itself at distance ≈ 0 and the count is N per query. *Done.*
+- **Phase 3 – Retrieval pipeline and evaluation.** `split.py`, `aggregation.py`, `engine.search_vectors`, `metrics.py`, `evaluate_retrieval.py` on the validation split. Gate: a first P@k / mAP / species accuracy figure with exact search. *Done.*
+- **Phase 4 – Library indexes.** `faiss_indexes.py` (HNSW, IVF), `registry.py`, `evaluate_indexes.py` and a contract test that runs every registered index against the sequential scan. Gate: recall vs. distance computation curves. *Done.*
+- **Phase 5 – Relevance feedback. Dropped** (owner's decision, 2026-12-01): the application has no user feedback, so there is no `feedback.py`, no simulated user and no feedback-round evaluation. The phase number is kept so that the later numbers stay valid.
+- **Phase 6 – GUI.** `engine.search_audio` (embed an uploaded or recorded clip, then `search_vectors`; prototyped in `scripts/query_audio.py`), then `app/streamlit_app.py`. Gate: the user picks the parameters (index and its parameters, aggregation, k), uploads or records audio, and gets the species estimate with the most similar reference recordings and the search cost compared with a sequential scan.
+- **Phase 7 – Optional: a hand-written index** (e.g. LAESA) through the `Index` interface, to show the metric-indexing concepts of lectures 011–013 directly. It plugs into the registry, the evaluation and the GUI with no other changes. The hop-2.5 scaling experiment also fits here.
+- **Phase 8 – Tuning and freeze, on validation only.** Choose the aggregation, `k_windows`, `vote_m` and the index parameters (HNSW `ef_search`, IVF `nprobe`, and whether to use IVF's cluster-filter effect deliberately), then freeze them.
+- **Phase 9 – Final evaluation and presentation.** Run the test split once with the frozen settings (`--final`); these are the reported numbers, with the leakage caveat. Plots in `results/`, the README, demo queries, rehearsal.
+
+In parallel: recording the owner's own birds (in winter mostly calls, so plan the demo around species active then), checking the Perch weight licence on Kaggle, and committing after each phase.
+
+Phases 0–4 make a complete evaluable system with no GUI, which is a safe checkpoint if time gets short.
