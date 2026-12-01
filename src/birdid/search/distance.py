@@ -26,15 +26,24 @@ def l2_normalize(x: np.ndarray) -> np.ndarray:
 
 @dataclasses.dataclass
 class DistanceCounter:
-    """Number of distance evaluations. Use a fresh one per query (thread-safe, no mixing of indexes)."""
+    """Number of distance evaluations. Use a fresh one per query (thread-safe, no mixing of indexes).
+
+    ``extra`` collects index-specific numbers (e.g. graph hops) that end up in SearchStats.extra.
+    """
 
     count: int = 0
+    extra: dict = dataclasses.field(default_factory=dict)
 
     def add(self, n: int) -> None:
         self.count += int(n)
 
+    def add_extra(self, values: dict) -> None:
+        for key, value in values.items():
+            self.extra[key] = self.extra.get(key, 0) + value
+
     def reset(self) -> None:
         self.count = 0
+        self.extra = {}
 
 
 def _from_dot(dot: np.ndarray) -> np.ndarray:

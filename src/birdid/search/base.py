@@ -66,6 +66,8 @@ class Index(abc.ABC):
 
     name: str = "index"
     exact: bool = False
+    build_distances_counted: bool = True  # False: the library does not report them -> build_stats says -1
+    search_params: tuple[str, ...] = ()  # parameters that set_search_params may change without a rebuild
 
     def __init__(self, **params):
         self.params = params
@@ -90,28 +92,46 @@ class Index(abc.ABC):
         t = time.perf_counter()
         self._build(vectors, counter)
         self.build_time_s = time.perf_counter() - t
-        self.build_stats = SearchStats(counter.count, self.build_time_s)
+        count = counter.count if self.build_distances_counted else -1
+        self.build_stats = SearchStats(count, self.build_time_s, counter.extra)
 
     def knn(self, query: np.ndarray, k: int) -> tuple[np.ndarray, np.ndarray, SearchStats]:
         """The k nearest rows to one unit vector: ids [k'], distances [k'] ascending, stats.
 
-        k' = min(k, N). Ties are broken by smaller id.
+        Exact indexes return k' = min(k, N); approximate ones return at most that many (e.g. an
+        IVF probe may find fewer vectors). Ties are broken by smaller id.
         """
         query = self._check_query(query, ndim=1)
         k = self._check_k(k)
         counter = DistanceCounter()
         t = time.perf_counter()
         ids, dists = self._knn(query, k, counter)
-        return ids, dists, SearchStats(counter.count, time.perf_counter() - t)
+        return ids, dists, SearchStats(counter.count, time.perf_counter() - t, counter.extra)
 
     def knn_batch(self, queries: np.ndarray, k: int) -> tuple[np.ndarray, np.ndarray, SearchStats]:
-        """knn for each row of [Q, D] queries: ids [Q, k'], distances [Q, k'], summed stats."""
+        """knn for each row of [Q, D] queries: ids [Q, k'], distances [Q, k'], summed stats.
+
+        If an approximate index finds fewer results for some rows, they are padded with id -1 and
+        distance inf (only then); use knn for ragged results.
+        """
         queries = self._check_query(queries, ndim=2)
         k = self._check_k(k)
         counter = DistanceCounter()
         t = time.perf_counter()
         ids, dists = self._knn_batch(queries, k, counter)
-        return ids, dists, SearchStats(counter.count, time.perf_counter() - t)
+        return ids, dists, SearchStats(counter.count, time.perf_counter() - t, counter.extra)
+
+    def set_search_params(self, **params) -> None:
+        """Change search-time parameters (e.g. ef_search, nprobe) of a built index without rebuilding."""
+        if unknown := set(params) - set(self.search_params):
+            raise ValueError(f"{type(self).__name__} cannot change {sorted(unknown)} without a rebuild;"
+                             f" search parameters: {list(self.search_params)}")
+        self.params.update(params)
+        if self.n:
+            self._apply_search_params()
+
+    def _apply_search_params(self) -> None:
+        """Push self.params into the built structure (indexes with search_params override this)."""
 
     # --- to implement ------------------------------------------------------------------------
 

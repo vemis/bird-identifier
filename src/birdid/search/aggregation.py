@@ -35,12 +35,15 @@ def aggregate_windows(ids: np.ndarray, dists: np.ndarray, window_rec: np.ndarray
     if method not in WINDOW_AGGREGATIONS:
         raise ValueError(f"unknown aggregation {method!r}, expected one of {WINDOW_AGGREGATIONS}")
     ids, dists = np.atleast_2d(ids), np.atleast_2d(dists)
-    hit_rec = window_rec[ids]  # [W, k]
-    candidates = np.unique(hit_rec)
-    cap = dists[:, -1]  # k-th distance of each query window
+    valid = ids >= 0  # approximate indexes may pad short rows with id -1 / distance inf
+    if not valid.any(axis=1).all():
+        raise ValueError("a query window has no results")
+    hit_rec = window_rec[np.where(valid, ids, 0)]  # [W, k]
+    candidates = np.unique(hit_rec[valid])
+    cap = np.where(valid, dists, -np.inf).max(axis=1)  # last real (k-th) distance of each query window
     per_window = np.repeat(cap[:, None], len(candidates), axis=1).astype(np.float32)  # [W, C]
-    rows = np.repeat(np.arange(len(ids)), ids.shape[1])
-    np.minimum.at(per_window, (rows, np.searchsorted(candidates, hit_rec.ravel())), dists.ravel())
+    rows = np.repeat(np.arange(len(ids)), ids.shape[1]).reshape(ids.shape)
+    np.minimum.at(per_window, (rows[valid], np.searchsorted(candidates, hit_rec[valid])), dists[valid])
     scores = per_window.mean(axis=0) if method == "mean" else per_window.max(axis=0)  # over query windows
     order = np.lexsort((candidates, scores))
     return candidates[order].astype(np.int64), scores[order].astype(np.float32)
