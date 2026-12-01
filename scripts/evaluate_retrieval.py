@@ -1,11 +1,14 @@
-"""Evaluate recording retrieval with species labels (exact SequentialScan; FAISS comes in Phase 4).
+"""Evaluate recording retrieval with species labels, with any registered index (default: exact scan).
 
 Usage:
     .venv/bin/python scripts/evaluate_retrieval.py                       # val split, mean/hausdorff/pooled, k=200
     .venv/bin/python scripts/evaluate_retrieval.py --k-windows 200 10 25 50 100 500   # also a k sweep
+    .venv/bin/python scripts/evaluate_retrieval.py --index faiss_hnsw --index-param ef_search=100
     .venv/bin/python scripts/evaluate_retrieval.py --split test --final  # Phase 9 only!
 
-Every query recording of the split is searched against the reference split. Writes to results/:
+Every query recording of the split is searched against the reference split. With an index other than
+the default sequential scan, <split> in the file names below becomes <split>_<index>[_<param><value>...].
+Writes to results/:
     retrieval_<split>_<aggregation>[_k<k>].csv       one row per query
     retrieval_<split>_<aggregation>[_k<k>]_species.csv / _confusion.csv   (for the first k)
     retrieval_<split>_summary.json                  mean metrics of every setting, random baseline
@@ -28,6 +31,7 @@ from birdid.embedding.store import EmbeddingStore, StorePaths
 from birdid.engine import AGGREGATIONS, SearchEngine
 from birdid.evaluation import metrics
 from birdid.evaluation.retrieval import SUMMARY_COLUMNS, evaluate_queries, random_baseline_map
+from birdid.search.registry import check_params, describe_indexes, list_indexes, make_index
 from birdid.search.sequential import SequentialScan
 
 LEAKAGE_CAVEAT = ("Perch was trained largely on xeno-canto, so most of these recordings were probably seen by the "
@@ -39,6 +43,18 @@ SERIES = {"mean": ("#257de0", "o"), "hausdorff": ("#f47230", "s"), "pooled": ("#
 # so one label sits above its curve and the other below.
 PR_LABELS = {"pooled": (9, (8, 6)), "mean": (5, (-8, -18)), "hausdorff": (3, (-8, -18))}
 TEXT, TEXT_2, GRID = "#191919", "#666666", "#e7e7e7"
+
+
+def parse_param(text):
+    key, _, value = text.partition("=")
+    if not value:
+        raise argparse.ArgumentTypeError(f"expected key=value, got {text!r}")
+    for convert in (int, float):
+        try:
+            return key, convert(value)
+        except ValueError:
+            pass
+    return key, None if value == "None" else value
 
 
 def setting_name(aggregation, k):
@@ -94,14 +110,24 @@ def plot_map_vs_k(summary, ks, path, split_name):
 
 
 def main():
-    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter,
+                                epilog="indexes and their parameters (--index NAME --index-param KEY=VALUE):\n"
+                                       + describe_indexes())
     p.add_argument("--split", choices=("val", "test"), default="val")
     p.add_argument("--final", action="store_true", help="required for --split test (Phase 9 only)")
     p.add_argument("--aggregation", nargs="+", choices=AGGREGATIONS, default=list(AGGREGATIONS))
     p.add_argument("--k-windows", nargs="+", type=int, default=[200], help="first value is the main one")
     p.add_argument("--vote-m", type=int, default=10)
     p.add_argument("--max-results", type=int, default=100, help="recordings ranked per query")
+    p.add_argument("--index", choices=list_indexes(), default="sequential")
+    p.add_argument("--index-param", type=parse_param, action="append", default=[], metavar="KEY=VALUE",
+                   help="override an index parameter, e.g. ef_search=100 (repeatable; valid ones listed below)")
     args = p.parse_args()
+    index_params = dict(args.index_param)
+    try:
+        check_params(args.index, index_params)
+    except ValueError as e:
+        p.error(str(e))
     if args.split == "test" and not args.final:
         raise SystemExit("The test split is reserved for the final evaluation (Phase 9): add --final.")
 
@@ -111,18 +137,23 @@ def main():
     reference = store.subset(split.ids("reference"))
     queries = store.subset(split.ids(args.split))
     config.RESULTS_DIR.mkdir(exist_ok=True)
+    tag = args.split
+    if args.index != "sequential" or index_params:
+        tag += "_" + "_".join([args.index] + [f"{k}{v}" for k, v in index_params.items()])
     print(f"{args.split}: {queries.n_recordings} query recordings ({queries.n_windows} windows) against"
-          f" {reference.n_recordings} reference recordings ({reference.n_windows} windows), SequentialScan,"
+          f" {reference.n_recordings} reference recordings ({reference.n_windows} windows),"
+          f" {make_index(args.index, **index_params)!r},"
           f" max {args.max_results} results, vote over top {args.vote_m}")
 
     summary, pr_curves, labels = {}, {}, species_list(md)
     settings = [(a, k) for a in args.aggregation for k in (args.k_windows if a != "pooled" else args.k_windows[:1])]
     for aggregation, k in settings:
-        engine = SearchEngine(reference, SequentialScan(), md, aggregation=aggregation, k_windows=k,
+        engine = SearchEngine(reference, make_index(args.index, **index_params), md, aggregation=aggregation,
+                              k_windows=k,
                               vote_m=args.vote_m, max_results=args.max_results)
         results, curves = evaluate_queries(engine, queries)
         name = setting_name(aggregation, k)
-        stem = config.RESULTS_DIR / f"retrieval_{args.split}_{name}"
+        stem = config.RESULTS_DIR / f"retrieval_{tag}_{name}"
         results.to_csv(f"{stem}.csv", index=False, float_format="%.6g")
         means = results[SUMMARY_COLUMNS].mean()
         summary[name] = {"aggregation": aggregation, "k_windows": None if aggregation == "pooled" else k,
@@ -145,13 +176,14 @@ def main():
 
     out = {"split": args.split, "queries": queries.n_recordings, "query_windows": queries.n_windows,
            "reference_recordings": reference.n_recordings, "reference_windows": reference.n_windows,
-           "index": "sequential", "vote_m": args.vote_m, "max_results": args.max_results,
+           "index": args.index, "index_params": make_index(args.index, **index_params).params,
+           "vote_m": args.vote_m, "max_results": args.max_results,
            "random_baseline_map": baseline, "caveat": LEAKAGE_CAVEAT, "settings": summary}
-    (config.RESULTS_DIR / f"retrieval_{args.split}_summary.json").write_text(json.dumps(out, indent=2) + "\n")
-    plot_pr(pr_curves, config.RESULTS_DIR / f"pr_{args.split}.png", args.split, args.k_windows[0])
+    (config.RESULTS_DIR / f"retrieval_{tag}_summary.json").write_text(json.dumps(out, indent=2) + "\n")
+    plot_pr(pr_curves, config.RESULTS_DIR / f"pr_{tag}.png", tag, args.k_windows[0])
     if len(args.k_windows) > 1:
-        plot_map_vs_k(summary, sorted(args.k_windows), config.RESULTS_DIR / f"map_vs_k_{args.split}.png", args.split)
-    print(f"Wrote results/retrieval_{args.split}_*.csv, summary JSON and plots")
+        plot_map_vs_k(summary, sorted(args.k_windows), config.RESULTS_DIR / f"map_vs_k_{tag}.png", tag)
+    print(f"Wrote results/retrieval_{tag}_*.csv, summary JSON and plots")
 
 
 if __name__ == "__main__":
