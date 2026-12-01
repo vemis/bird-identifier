@@ -67,3 +67,14 @@ def test_species_vote_weights_and_ties():
     vote = dict(species_vote(["X", "A", "B", "Y", "Z", "B"], m=10))
     assert vote["A"] == vote["B"]
     assert [sp for sp, _ in species_vote(["X", "A", "B", "Y", "Z", "B"], m=10)][1:3] == ["A", "B"]
+
+
+def test_padded_rows_are_ignored():
+    """An approximate index may return fewer hits for one window: -1 ids / inf distances are padding."""
+    ids = np.array([[0, 2, 1], [4, -1, -1]])
+    dists = np.array([[0.1, 0.3, 0.4], [0.2, np.inf, np.inf]], np.float32)
+    recs, scores = aggregate_windows(ids, dists, WINDOW_REC, "mean")
+    # window 2's cap is its last real distance 0.2: rec 0 -> (0.1 + 0.2)/2, rec 2 -> (0.4 + 0.2)/2, rec 1 -> (0.3+0.2)/2
+    np.testing.assert_array_equal(recs, [0, 1, 2])
+    np.testing.assert_allclose(scores, [0.15, 0.25, 0.30], atol=1e-6)
+    assert np.all(np.isfinite(scores))
