@@ -1,0 +1,22 @@
+# Streamlit settings for app/streamlit_app.py (read when `streamlit run` is started from the repo root).
+
+[theme]
+base = "light"
+primaryColor = "#1f7a55"             # forest green
+backgroundColor = "#ffffff"
+secondaryBackgroundColor = "#f2f6f3"
+textColor = "#1d2b24"
+borderColor = "#dde5e0"
+font = "sans-serif"                  # system font: no web font download, works offline
+baseRadius = "0.75rem"
+showWidgetBorder = true
+
+[theme.sidebar]
+backgroundColor = "#f2f6f3"
+
+[server]
+address = "localhost"                # only this machine (the default would also listen on the network)
+maxUploadSize = 50                   # MB
+
+[browser]
+gatherUsageStats = false
