@@ -4,6 +4,7 @@ query windows --index kNN--> window hits --aggregation--> ranked recordings --vo
 """
 
 import dataclasses
+from typing import TYPE_CHECKING
 
 import numpy as np
 import pandas as pd
@@ -11,7 +12,10 @@ import pandas as pd
 from birdid.embedding.store import EmbeddingStore
 from birdid.search import aggregation as agg
 from birdid.search.base import Index, SearchStats
-from birdid.search.distance import l2_normalize
+from birdid.search.distance import DistanceCounter, l2_normalize, l2_pairwise
+
+if TYPE_CHECKING:  # the engine stays TensorFlow-free; the embedder is passed in
+    from birdid.embedding.model import PerchEmbedder, WindowEmbeddings
 
 AGGREGATIONS = (*agg.WINDOW_AGGREGATIONS, "pooled")
 
@@ -25,6 +29,8 @@ class SearchResult:
     aggregation: str
     window_ids: np.ndarray | None = None  # [W, k] reference window rows hit by each query window
     window_dists: np.ndarray | None = None  # [W, k]
+    query_start_s: np.ndarray | None = None  # [W] start of each query window (search_audio only)
+    n_silent: int = 0  # silent query windows dropped before the search (search_audio only)
 
     @property
     def predicted_species(self) -> str | None:
@@ -66,3 +72,43 @@ class SearchEngine:
         species = agg.species_vote(self.rec_species[rec_rows].tolist(), self.vote_m)
         return SearchResult(rec_ids=self.store.rec_ids[rec_rows], scores=scores, species=species, stats=stats,
                             aggregation=self.aggregation, window_ids=window_ids, window_dists=window_dists)
+
+    def search_audio(self, audio: np.ndarray, embedder: "PerchEmbedder") -> SearchResult:
+        """Embed a clip (32 kHz mono float32, e.g. from ``load_audio``) and search with its windows.
+
+        Raises ValueError if every 5 s window is silent (nothing to search with).
+        """
+        return self.search_embedded(embedder.embed(audio))
+
+    def search_embedded(self, query: "WindowEmbeddings") -> SearchResult:
+        """Search with an already embedded clip (the GUI embeds once and re-searches on every
+        settings change). Raises ValueError if it has no non-silent window."""
+        if len(query.vectors) == 0:
+            raise ValueError(f"all {query.n_windows} windows of the query are silent")
+        result = self.search_vectors(query.vectors)
+        result.query_start_s, result.n_silent = query.start_s, query.n_silent
+        return result
+
+    @property
+    def active_index(self) -> Index:
+        """The index the queries go to: on pooled recording vectors for "pooled", else on windows."""
+        return self.pooled_index if self.aggregation == "pooled" else self.index
+
+    def set_search_params(self, **params) -> None:
+        """Change search-time parameters (e.g. ef_search, nprobe) of the active index, no rebuild."""
+        self.active_index.set_search_params(**params)
+
+    def scan_cost(self, n_query_windows: int) -> int:
+        """Distance computations a sequential scan needs for a query of this many windows."""
+        return self.active_index.n * (1 if self.aggregation == "pooled" else n_query_windows)
+
+    def best_window_pair(self, query_windows: np.ndarray, xc_id: int) -> tuple[int, int, float]:
+        """(query window, reference window row, distance) of the closest window pair with one recording.
+
+        For display only (which segment to play): the distances are computed directly, with a
+        throwaway counter, and are not part of any search cost.
+        """
+        rows = self.store.windows_of(xc_id)
+        d = l2_pairwise(l2_normalize(np.atleast_2d(query_windows)), self.store.vectors[rows], DistanceCounter())
+        w, r = np.unravel_index(int(np.argmin(d)), d.shape)
+        return int(w), int(rows[r]), float(d[w, r])

@@ -34,26 +34,25 @@ from birdid.search.registry import make_index
 
 
 def main():
-    # Decode the file to 32 kHz mono float32 and embed its 5 s windows (silent windows are dropped).
+    # The collection to search: the reference split's windows.
+    metadata = load_metadata()
+    store = EmbeddingStore.load(StorePaths.for_name(config.embeddings_name()))
+    reference = store.subset(Split.load().ids("reference"))
+    engine = SearchEngine(reference, make_index(INDEX, **INDEX_PARAMS), metadata,
+                          aggregation=AGGREGATION, k_windows=K_WINDOWS, vote_m=VOTE_M)
+
+    # Decode the file to 32 kHz mono float32, embed its 5 s windows (silent ones are dropped) and search.
     # A relative AUDIO_FILE is taken relative to the repository root, not the working directory.
     audio_file = config.REPO_ROOT / AUDIO_FILE
     if not audio_file.is_file():
         raise SystemExit(f"audio file not found: {audio_file}")
     audio = load_audio(audio_file)
-    query = PerchEmbedder(require_gpu=not ALLOW_CPU).embed(audio)
-    print(f"Query {audio_file}: {len(audio) / config.SAMPLE_RATE:.1f} s, {len(query.vectors)} windows"
-          + (f" ({query.n_silent} silent dropped)" if query.n_silent else ""))
-    if len(query.vectors) == 0:
-        raise SystemExit("the file has no non-silent 5 s window")
-
-    # The collection to search: the reference split's windows.
-    metadata = load_metadata()
-    store = EmbeddingStore.load(StorePaths.for_name(config.embeddings_name()))
-    reference = store.subset(Split.load().ids("reference"))
-
-    engine = SearchEngine(reference, make_index(INDEX, **INDEX_PARAMS), metadata,
-                          aggregation=AGGREGATION, k_windows=K_WINDOWS, vote_m=VOTE_M)
-    result = engine.search_vectors(query.vectors)
+    try:
+        result = engine.search_audio(audio, PerchEmbedder(require_gpu=not ALLOW_CPU))
+    except ValueError as e:
+        raise SystemExit(f"{audio_file}: {e}") from None
+    print(f"Query {audio_file}: {len(audio) / config.SAMPLE_RATE:.1f} s, {len(result.query_start_s)} windows"
+          + (f" ({result.n_silent} silent dropped)" if result.n_silent else ""))
 
     print(f"Predicted species: {result.predicted_species}")
     for species, share in result.species[:3]:
