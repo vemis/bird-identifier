@@ -53,3 +53,17 @@ def test_audio_query_end_to_end():
     at.run()
     assert not at.exception
     assert int(at.metric[0].value.replace(",", "")) < int(cost_200.replace(",", ""))
+
+
+def test_k_slider_hidden_for_pooled_and_value_kept():
+    at = AppTest.from_file(str(APP), default_timeout=120)
+    at.run()
+    at.sidebar.slider(key="k_windows").set_value(100)
+    at.run()
+    at.sidebar.segmented_control[0].set_value("pooled")
+    at.run()
+    assert not any(s.key == "k_windows" for s in at.sidebar.slider)
+    at.sidebar.segmented_control[0].set_value("mean")
+    at.run()
+    assert at.sidebar.slider(key="k_windows").value == 100
+    assert not at.exception

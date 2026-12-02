@@ -2,8 +2,8 @@
 
     .venv/bin/streamlit run app/streamlit_app.py
 
-The user picks an index and its parameters, the aggregation and k in the sidebar, uploads or
-records audio, and gets a species guess with the most similar reference recordings (playable).
+The user picks an index and its parameters, the aggregation and k in the sidebar, uploads an
+audio file, and gets a species guess with the most similar reference recordings (playable).
 Everything runs through birdid.engine.SearchEngine, exactly as in the CLI scripts and the evaluation.
 
 Streamlit reruns this whole script on every interaction, so:
@@ -101,7 +101,7 @@ def is_search_param(index_name: str, param: str) -> bool:
 
 
 def embed_query(data: bytes, name: str) -> dict:
-    """Decode and embed an uploaded or recorded clip; the result is kept per audio hash."""
+    """Decode and embed an uploaded clip; the result is kept per audio hash."""
     digest = hashlib.sha1(data).hexdigest()
     cached = st.session_state.get("query")
     if cached and cached["hash"] == digest:
@@ -180,10 +180,17 @@ def sidebar(reference: EmbeddingStore) -> dict | None:
         return None
 
     with sb.expander("Retrieval", expanded=True):
-        k_windows = st.slider("k (nearest windows per query window)", 10, 500, 200, step=10,
-                              disabled=aggregation == "pooled",
-                              help="Limits recall: a recording can only rank if one of its windows is in some"
-                                   " query window's k nearest. Not used by pooled aggregation.")
+        # k is not used by pooled aggregation, so the slider is hidden then. Streamlit drops the state of
+        # a widget that is not drawn, so its value is kept separately and restored when it reappears.
+        if aggregation == "pooled":
+            k_windows = st.session_state.get("k_windows_kept", 200)
+        else:
+            if "k_windows" not in st.session_state:
+                st.session_state.k_windows = st.session_state.get("k_windows_kept", 200)
+            k_windows = st.slider("k (nearest windows per query window)", 10, 500, step=10, key="k_windows",
+                                  help="Limits recall: a recording can only rank if one of its windows is in"
+                                       " some query window's k nearest.")
+            st.session_state.k_windows_kept = k_windows
         vote_m = st.slider("Recordings in the species vote", 1, 30, 10,
                            help="The top m recordings vote for their species with weight 1/rank")
         top = st.slider("Recordings shown", 3, 30, 10)
@@ -208,23 +215,11 @@ def sidebar(reference: EmbeddingStore) -> dict | None:
 # ---- main area --------------------------------------------------------------------------------
 
 def query_input() -> tuple[bytes, str] | None:
-    """The most recently changed input of the two tabs."""
-    def mark(source):
-        st.session_state.source = source
-
-    upload_tab, record_tab = st.tabs([":material/upload: Upload a file", ":material/mic: Record"])
-    with upload_tab:
-        uploaded = st.file_uploader("Bird recording", type=list(UPLOAD_TYPES), on_change=mark, args=("upload",),
-                                    label_visibility="collapsed")
-    with record_tab:
-        recorded = st.audio_input("Record a bird", sample_rate=config.SAMPLE_RATE, on_change=mark,
-                                  args=("record",), label_visibility="collapsed")
-    inputs = {"upload": uploaded, "record": recorded}
-    source = st.session_state.get("source")
-    chosen = inputs.get(source) or uploaded or recorded
-    if chosen is None:
+    """The uploaded audio file as (bytes, file name), or None."""
+    uploaded = st.file_uploader("Upload a bird recording", type=list(UPLOAD_TYPES))
+    if uploaded is None:
         return None
-    return chosen.getvalue(), chosen.name if chosen is uploaded else "recording.wav"
+    return uploaded.getvalue(), uploaded.name
 
 
 def show_guess(result, english: dict) -> None:
@@ -308,7 +303,7 @@ def main() -> None:
     settings = sidebar(reference)
 
     st.title("🐦 Bird identifier")
-    st.caption("Upload or record a bird and find the most similar recordings among "
+    st.caption("Upload a bird recording and find the most similar recordings among "
                f"{reference.n_recordings:,} xeno-canto recordings of {len(english)} Central European species "
                "(content-based similarity search on Perch 2.0 embeddings).")
     with st.expander("How it works"):
@@ -331,7 +326,7 @@ def main() -> None:
 
     picked = query_input()
     if picked is None:
-        st.info("Upload a recording (mp3, wav, …) or record one with your microphone to start.",
+        st.info("Upload a recording (mp3, wav, flac, ogg, m4a, webm) to start.",
                 icon=":material/graphic_eq:")
         return
     data, name = picked
