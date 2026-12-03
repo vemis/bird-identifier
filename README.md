@@ -36,14 +36,13 @@ your recording ──▶ 5 s windows ──▶ Perch 2.0 ──▶ query vectors
 
 ## Data
 
-- **Reference collection:** 2,500 [xeno-canto](https://xeno-canto.org) recordings of 50 Central
-  European species (50 each, quality A/B, 5–60 s, 22 h of audio).
-- **Split** by recording and grouped by recordist (no recordist on both sides): reference 1,507
-  recordings (8,929 windows), validation 501, test 491. The app searches the reference split.
-  Parameters are tuned on validation; the test split is used once, for the final numbers.
-- **Licences:** each recording has its own Creative Commons licence (mostly CC BY-NC-SA 4.0). The app
-  shows the licence and a link for every result. The audio, the embeddings and built indexes are not
-  part of this repository (`datasets/` is gitignored).
+- **Reference collection:** [xeno-canto](https://xeno-canto.org) recordings of Central
+  European species.
+- **Split** by recording: reference
+  recordings/validation/test 60/20/20. The app searches the reference split.
+  Parameters are tuned on validation; the test split is used for the final numbers.
+- **Licences:** each recording has its own Creative Commons licence (mostly CC BY-NC-SA 4.0). The audio, the embeddings and built indexes are not
+  part of this repository.
 
 <!---
 ## Results so far (validation split)
@@ -107,12 +106,13 @@ Erithacus rubecula
 Fringilla coelebs
 ```
 
-`scripts/species_central_europe_50.txt` is the list used in this project. Any number of species works:
+`scripts/species_central_europe_50.txt` is the reference list used in this project. Any number of species works:
 the app, the split and the evaluation take the species from the downloaded metadata. Perch 2.0 knows
 about 15,000 classes, so practically every bird species can be used without changing the model. A name
 xeno-canto does not know gives 0 candidates and downloads nothing, so check the printed counts.
 
-#### 3. Choose the number of recordings
+#### 3. Choose the number and filtering of recordings
+`scripts/download_xeno_canto.py` downloads the dataset with parameters:
 
 `--max N` is the number of recordings per species (default 50). The total is roughly species × N; one
 recording is about 1.7 MB and 30 s on average (with the default filters), so 2,500 recordings are
@@ -126,8 +126,6 @@ For the split into reference / validation / test (60/20/20 per species, all reco
 on the same side), give each species at least about 15–20 recordings from several recordists.
 A species with very few recordists can end up entirely in validation or test, and the app then never
 finds it, because it searches the reference part only.
-
-#### 4. Choose which recordings (filters and quality)
 
 | option | default | meaning |
 |---|---|---|
@@ -146,7 +144,7 @@ with the seed and then applies the per-recordist cap. This keeps one prolific or
 dominating a species. Recordings of restricted species (e.g. some endangered birds) have no file link
 and are skipped.
 
-#### 5. Run the download
+#### 4. Run the download
 
 ```bash
 # this project's dataset: 50 species x 50 recordings, default filters
@@ -181,7 +179,7 @@ xeno-canto keeps growing, so even the same command selects from a different pool
 give exactly the recordings used in this project; the embeddings, the split and the evaluation
 results then differ accordingly.
 
-#### 6. After the download
+#### 5. After the download
 
 Continue with the next section: embed the recordings and make the split. With new or more recordings:
 
@@ -319,11 +317,6 @@ class Laesa(Index):
         pos, d = top_k(dist[by_id], k)
         return checked[by_id][pos], d
 ```
-
-This example is exact (same results as the sequential scan on the real data), but on the 1536-dimensional
-Perch vectors it prunes almost nothing: the pivot lower bounds are far below the k-th distance, so it
-computes about N + p distances per query. That is the curse of dimensionality that metric indexes face
-on high-dimensional data; better pivot selection or more pivots help only a little.
 
 ### 2. Register it
 
