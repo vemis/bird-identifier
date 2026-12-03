@@ -10,7 +10,7 @@ The course is graded on retrieval concepts, not on ML or front-end work. Prefer 
 
 ## Status
 
-Phases 0–4 and 6 of `docs/project_structure_plan.md` are done: the environment, the installable package `birdid` (`src/` layout) with tooling, the data and embedding layer (`birdid.config`, `birdid.data`, `birdid.embedding`) with all recordings embedded (see Embeddings below), the exact search core (`birdid.search`: distance, `Index` interface, `SequentialScan`; see Search below), recording-level retrieval with its evaluation (`birdid.data.split`, `birdid.search.aggregation`, `birdid.engine`, `birdid.evaluation`; see Split and Retrieval below), FAISS indexes behind the same interface with their evaluation against exact search (`birdid.search.faiss_indexes`, `birdid.search.registry`; see Indexes below), and the Streamlit GUI (`app/streamlit_app.py`; see GUI below). Phase 5 (relevance feedback) is dropped (owner's decision, 2026-12-01); the phase numbers 6–9 stay as they are. Next is Phase 7 (optional hand-written index) or Phase 8 (tuning and freeze). Record new commands here. Concept tests and throwaway scripts go in `experiments/` (excluded from ruff); pipeline scripts go in `scripts/`.
+Phases 0–4 and 6 of `docs/project_structure_plan.md` are done: the environment, the installable package `birdid` (`src/` layout) with tooling, the data and embedding layer (`birdid.config`, `birdid.data`, `birdid.embedding`) with all recordings embedded (see Embeddings below), the exact search core (`birdid.search`: distance, `Index` interface, `SequentialScan`; see Search below), recording-level retrieval with its evaluation (`birdid.data.split`, `birdid.search.aggregation`, `birdid.engine`, `birdid.evaluation`; see Split and Retrieval below), FAISS indexes behind the same interface with their evaluation against exact search (`birdid.search.faiss_indexes`, `birdid.search.registry`; see Indexes below), and the Streamlit GUI (`app/streamlit_app.py`; see GUI below). Phase 5 (relevance feedback) is dropped (owner's decision, 2026-12-01); the phase numbers 6–9 stay as they are. **No further phases** (owner's decision, 2026-12-03): Phases 7 (hand-written index) and 8 (tuning) are skipped, the current settings are final, and the test split was evaluated on 2026-12-03 (see Final test results below). Record new commands here. Concept tests and throwaway scripts go in `experiments/` (excluded from ruff); pipeline scripts go in `scripts/`.
 
 ### Environment
 
@@ -44,6 +44,8 @@ python3 -m venv .venv                       # system Python 3.13; perch-hoplite 
 .venv/bin/python scripts/evaluate_retrieval.py --index faiss_hnsw --index-param ef_search=100   # any registry index; files get a _<index>_<params> tag
 .venv/bin/python scripts/evaluate_indexes.py           # recall@10/@200 vs distances/time sweeps + mAP check -> results/indexes_val*.csv, recall_vs_*_val.png
 .venv/bin/python scripts/evaluate_indexes.py --hnsw-m 16 --ef 50 200 --nprobe 8 32 --no-retrieval   # smaller sweep
+.venv/bin/python scripts/rank_indexes.py               # rank indexes from indexes_val.csv: cheapest per recall target, Pareto front -> results/indexes_val_ranking.csv, _pareto.csv
+.venv/bin/python scripts/rank_indexes.py --targets 0.95 --cost time_batch_ms_per_query   # other criteria (distances_mean | time_single_ms_median | time_batch_ms_per_query)
 .venv/bin/python scripts/query.py --list "Passer montanus"   # list query recordings (val split by default)
 .venv/bin/python scripts/query.py --id XC737729 --index faiss_hnsw --index-param ef_search=50 --compare-exact   # one query, any index
 .venv/bin/python scripts/query.py --species "Parus major" --aggregation pooled --index faiss_ivf --top 20      # random pick of a species
@@ -63,7 +65,7 @@ python3 -m venv .venv                       # system Python 3.13; perch-hoplite 
 
 Registry names (`birdid.search.registry.INDEXES`): `sequential`, `faiss_flat`, `faiss_hnsw`, `faiss_ivf`; `make_index(name, **params)`. The registry is the only place that declares an index's parameters (`ParamSpec`: integer default, valid range or choices, help; `None` allowed only where it is the default). `make_index` / `check_params` raise `ValueError` for an unknown index, an unknown parameter or an invalid value, and the message lists the valid ones; `describe_indexes()` prints the table and is the epilog of `--help` in `query.py`, `evaluate_retrieval.py` and `evaluate_indexes.py`, which check parameters before loading any data and exit with a usage error. `Index.set_search_params` checks only the names; its callers (sweeps, GUI sliders) keep values inside the registry ranges. Tests: `tests/test_registry.py`.
 
-`results/` is gitignored (local only, owner's decision 2026-11-30); the scripts recreate it, and the key numbers are recorded in this file. `evaluate_retrieval.py --split test` refuses to run without `--final`: **the test split is evaluated only once, in Phase 9**, with the parameters frozen on validation.
+`results/` is gitignored (local only, owner's decision 2026-11-30); the scripts recreate it, and the key numbers are recorded in this file. `evaluate_retrieval.py`, `evaluate_indexes.py` and `rank_indexes.py` refuse `--split test` without `--final` (output files are tagged with the split): **the test split has been evaluated (2026-12-03, `docs/test_results.md`); do not re-run it with changed settings**, or the test numbers stop being unbiased.
 
 The fast tests cover audio framing, the store, metadata, the distance functions, the index contract (`tests/test_index_contract.py`: every registry index must pass it; approximate ones also need recall@10 ≥ 0.9 and fewer than N distances on clustered synthetic data, and `faiss_flat` must match `SequentialScan` exactly), `SequentialScan`, the split, aggregation, metrics and the engine on synthetic data, plus checks over all real windows and the real split if they exist; `tests/test_dataset.py` checks the real dataset and skips if it is absent. `tests/test_model.py` (`-m model`) needs the GPU free: TensorFlow takes the whole 4 GB card, so it cannot run while another TF process (e.g. `embed_dataset.py`) is running.
 
@@ -118,7 +120,7 @@ First validation results (2026-11-30, `SequentialScan`, 501 queries vs 1,507 ref
 - `k_windows` limits recall, not precision: mean-aggregation mAP is 0.247 / 0.387 / 0.528 / 0.673 / 0.753 / 0.755 at k = 10 / 25 / 50 / 100 / 200 / 500, while P@1 and species accuracy hardly change. With k = 50 only a few dozen recordings become candidates, so k = 200 (saturated) is the default.
 - Pooled matches mean aggregation (slightly higher mAP, slightly lower species top-1) with ~35× fewer distance computations. Hausdorff is clearly worse: one noisy query window dominates the max.
 - Weakest species (mean, AP): Columba palumbus 0.46, Passer montanus and Coccothraustes coccothraustes 0.56; most frequent confusion Passer montanus → Passer domesticus (3 queries). One-window queries: mAP 0.73 vs 0.77 for ≥ 6 windows.
-- The primary aggregation is not frozen yet; that happens in Phase 8 on validation.
+- No single primary aggregation was frozen; all three are reported on test (pooled ≥ mean ≫ hausdorff on both splits).
 
 ### Indexes
 
@@ -135,11 +137,25 @@ Index evaluation (`scripts/evaluate_indexes.py`, 2026-12-01; database = 8,929 re
 | HNSW M=32, ef 200 | 1.000 | 0.993 | 1,815 | 0.7 ms |
 | IVF nprobe 2 / 8 / 16 / **32** / 64 (of 94) | 0.917 / 0.979 / 0.993 / 0.998 / 1.000 | 0.636 / 0.853 / 0.933 / **0.977** / 0.997 | 345 / 1,095 / 2,055 / **3,946** / 7,131 | 0.1 / 0.4 / 0.7 / **1.4** / 2.4 ms |
 
-Provisional defaults (registry; frozen in Phase 8): the cheapest setting with recall@200 ≥ 0.95, i.e. **HNSW M=16, ef_search=200** and **IVF nprobe=32**. At N ≈ 9k and k = 200 the savings are modest (HNSW needs ef ≥ k, so ~0.17 N), and single-threaded the scan takes only ~2.7 ms; savings grow with N and shrink with k. Sequential recall@200 is 0.999997 rather than 1 because the ground truth comes from a batched matrix product and single queries from a matrix–vector product, whose float32 rounding flips a few near-ties at rank 200.
+Final defaults (registry): the cheapest setting with recall@200 ≥ 0.95, i.e. **HNSW M=16, ef_search=200** and **IVF nprobe=32**. At N ≈ 9k and k = 200 the savings are modest (HNSW needs ef ≥ k, so ~0.17 N), and single-threaded the scan takes only ~2.7 ms; savings grow with N and shrink with k. Sequential recall@200 is 0.999997 rather than 1 because the ground truth comes from a batched matrix product and single queries from a matrix–vector product, whose float32 rounding flips a few near-ties at rank 200.
 
-Recording level (val, `results/indexes_val_retrieval.csv`): HNSW (M=16 or 32, ef 200 or 400) gives exactly the exact-search mAP (mean 0.753, pooled 0.767) and species top-1, with 8,985 instead of 52,576 distances per query for mean aggregation (4.0 vs 10.6 ms). IVF gives a *higher* mAP than exact search at small nprobe (nprobe 2: mean 0.775, pooled 0.809; nprobe 8: 0.773 / 0.776; nprobe 32: 0.756 / 0.767). Verified not a bug: the IVF ranking is an order-preserving subsequence of the exact ranking in all 501 queries, and down to the depth it reaches it keeps 92% of the relevant but only 14% of the non-relevant recordings. The k-means cells correlate with species, so probing few cells acts as a cluster filter (the cluster hypothesis). Whether to use that deliberately is a Phase 8 question, decided on validation only.
+Recording level (val, `results/indexes_val_retrieval.csv`): HNSW (M=16 or 32, ef 200 or 400) gives exactly the exact-search mAP (mean 0.753, pooled 0.767) and species top-1, with 8,985 instead of 52,576 distances per query for mean aggregation (4.0 vs 10.6 ms). IVF gives a *higher* mAP than exact search at small nprobe (nprobe 2: mean 0.775, pooled 0.809; nprobe 8: 0.773 / 0.776; nprobe 32: 0.756 / 0.767). Verified not a bug: the IVF ranking is an order-preserving subsequence of the exact ranking in all 501 queries, and down to the depth it reaches it keeps 92% of the relevant but only 14% of the non-relevant recordings. The k-means cells correlate with species, so probing few cells acts as a cluster filter (the cluster hypothesis). It also holds on the test split (see Final test results).
+
+Full analysis and ranking (re-run 2026-12-03, same distance counts): `docs/index_evaluation.md`. Order by distance computations at any recall target: HNSW M=16 > HNSW M=32 (wins at recall@200 ≥ 0.99) > IVF > exact; by batch time (2,950 queries in one BLAS product) the exact scan is fastest; by val mAP IVF with small nprobe is best (cluster effect above).
 
 Not done yet: the hop-2.5 scaling experiment (~30k windows; deferred to Phase 7/8) and a compressed-distance index (PQ).
+
+### Final test results
+
+Run once on 2026-12-03 (`evaluate_retrieval.py`, `evaluate_indexes.py`, `rank_indexes.py`, all `--split test --final`), 491 test recordings vs the 1,507 reference recordings, same settings as validation; full analysis in `docs/test_results.md` (index analysis on val: `docs/index_evaluation.md`). Same training-data caveat as above.
+
+| aggregation (exact) | mAP [95% CI] | P@1 | P@10 | R-prec | species top-1 / top-3 | distances |
+|---|---|---|---|---|---|---|
+| mean, k=200 | 0.739 [0.717, 0.760] | 0.923 | 0.875 | 0.705 | 0.933 / 0.969 | 53,647 |
+| hausdorff, k=200 | 0.655 [0.628, 0.681] | 0.841 | 0.785 | 0.633 | 0.866 / 0.929 | 53,647 |
+| pooled | 0.756 [0.734, 0.777] | 0.914 | 0.887 | 0.718 | 0.927 / 0.971 | 1,507 |
+
+Validation → test drops ≤ 0.02 mAP and ≈ 0.01 top-1 (hausdorff rises). Paired bootstrap on test: pooled − mean mAP +0.017 [+0.011, +0.023], top-1 difference not significant. Indexes on test: same ranking as val (HNSW-16 ef 200: recall@200 0.990 at 0.17 N; HNSW-32 ef 200: 0.994 at 0.20 N; IVF nprobe 32: 0.978 at 0.44 N); HNSW gives exactly the exact-search mAP; IVF nprobe 2 again beats exact mAP (mean 0.771, pooled 0.790), so the cluster effect holds on unseen queries.
 
 GPU quirks on this machine (GTX 1050, 4 GB, compute capability 6.1, driver 550 / CUDA 12.4):
 - TensorFlow 2.21's wheel runpath omits `nvidia/cusolver/lib`, so TF skips the GPU and `perch_v2` silently loads the CPU variant. `birdid.embedding.gpu` preloads `libcusolver.so.*` with `ctypes.CDLL` on import; import it before TensorFlow in every script that should use the GPU. Keep `birdid/embedding/__init__.py` free of TensorFlow imports, or the preload comes too late.
@@ -177,6 +193,6 @@ query audio ──▶ same windowing + model ──▶ query vector(s) ──▶
 
 - **Retrieval quality** uses species labels: P@k, mAP, precision-recall curves, and top-k species accuracy.
 - **Index quality** uses the sequential-scan kNN as ground truth, not the labels: recall vs. exact kNN, distance computations per query, query time.
-- **Split train/test by recording**, grouped by recordist (done: `datasets/splits/split.json`, reference/val/test). Windows from one recording must never be on both sides. The test split is touched only in Phase 9 (`--final`).
+- **Split train/test by recording**, grouped by recordist (done: `datasets/splits/split.json`, reference/val/test). Windows from one recording must never be on both sides. The test split was evaluated once, on 2026-12-03 (`--final`); see Final test results.
 - **Test data come from the local dataset** (`datasets/xeno-canto/`), split off by recording as above (decided). Known caveat: Perch and BirdNET were trained largely on xeno-canto, so most of these recordings were probably seen by the model and absolute retrieval numbers are likely inflated. State this when reporting results. It matters less for index quality, which is measured against the exact kNN rather than the labels.
 - Tune parameters (aggregation, k, index parameters, number of pivots) on a validation set of queries, and report final numbers on separate test queries.

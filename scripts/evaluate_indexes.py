@@ -3,16 +3,18 @@
 Usage:
     .venv/bin/python scripts/evaluate_indexes.py                     # default sweeps, val windows
     .venv/bin/python scripts/evaluate_indexes.py --ef 50 200 800 --nprobe 2 8 32 --no-retrieval
+    .venv/bin/python scripts/evaluate_indexes.py --split test --final   # Phase 9 only!
 
-Database: the reference windows (8,929); queries: the validation windows (2,950), i.e. the
-setting the engine uses. Ground truth is SequentialScan (labels are not used for index quality).
-Everything runs single-threaded (FAISS OpenMP and OpenBLAS), so times are comparable.
+Database: the reference windows (8,929); queries: the windows of the chosen split (default val,
+2,950 windows), i.e. the setting the engine uses. Ground truth is SequentialScan (labels are not
+used for index quality). Everything runs single-threaded (FAISS OpenMP and OpenBLAS), so times
+are comparable.
 
-Writes to results/ (local only):
-    indexes_val.csv                 one row per index, parameter setting and k
-    indexes_val_retrieval.csv       recording-level mAP / species accuracy with a few settings
-    recall_vs_distances_val.png     recall@k against distance computations per query (k=10, k=200)
-    recall_vs_time_val.png          recall@k against single-query time
+Writes to results/ (local only), <split> = val or test:
+    indexes_<split>.csv                 one row per index, parameter setting and k
+    indexes_<split>_retrieval.csv       recording-level mAP / species accuracy with a few settings
+    recall_vs_distances_<split>.png     recall@k against distance computations per query (k=10, k=200)
+    recall_vs_time_<split>.png          recall@k against single-query time
 """
 
 import os
@@ -142,7 +144,11 @@ def main():
     p.add_argument("--nlist", type=int, default=None, help="IVF cells (default: round(sqrt(N)))")
     p.add_argument("--nprobe", nargs="+", type=int, default=[1, 2, 4, 8, 16, 32, 64])
     p.add_argument("--no-retrieval", action="store_true", help="skip the recording-level mAP check")
+    p.add_argument("--split", choices=("val", "test"), default="val", help="query split (default val)")
+    p.add_argument("--final", action="store_true", help="required for --split test (Phase 9 only)")
     args = p.parse_args()
+    if args.split == "test" and not args.final:
+        p.error("the test split is reserved for the final evaluation (Phase 9): add --final")
 
     # (index name, build params, list of search-param settings); checked before any data is loaded
     plan = [("sequential", {}, [{}]), ("faiss_flat", {}, [{}])]
@@ -160,10 +166,10 @@ def main():
     split = Split.load()
     store = EmbeddingStore.load(StorePaths.for_name(config.embeddings_name()))
     reference = store.subset(split.ids("reference"))
-    queries = store.subset(split.ids("val")).vectors
+    queries = store.subset(split.ids(args.split)).vectors
     n_db, k_max = reference.n_windows, max(args.k)
     config.RESULTS_DIR.mkdir(exist_ok=True)
-    print(f"database: {n_db} reference windows; queries: {len(queries)} val windows; k = {args.k};"
+    print(f"database: {n_db} reference windows; queries: {len(queries)} {args.split} windows; k = {args.k};"
           f" single-threaded")
 
     scan = SequentialScan()
@@ -198,22 +204,22 @@ def main():
     df = pd.DataFrame(rows)
     df["series"] = df.apply(series_of, axis=1)
     df["nlist"] = df.get("nlist")
-    df.to_csv(config.RESULTS_DIR / "indexes_val.csv", index=False, float_format="%.6g")
+    df.to_csv(config.RESULTS_DIR / f"indexes_{args.split}.csv", index=False, float_format="%.6g")
     plot_recall(df, "distances_mean", "distance computations per query window (log)",
-                config.RESULTS_DIR / "recall_vs_distances_val.png",
-                f"Approximate search cost vs quality, {len(queries)} val windows against {n_db}", args.k)
+                config.RESULTS_DIR / f"recall_vs_distances_{args.split}.png",
+                f"Approximate search cost vs quality, {len(queries)} {args.split} windows against {n_db}", args.k)
     plot_recall(df, "time_single_ms_median", "median time per query window, ms (log, single thread)",
-                config.RESULTS_DIR / "recall_vs_time_val.png",
-                f"Approximate search time vs quality, {len(queries)} val windows against {n_db}", args.k)
+                config.RESULTS_DIR / f"recall_vs_time_{args.split}.png",
+                f"Approximate search time vs quality, {len(queries)} {args.split} windows against {n_db}", args.k)
 
     if not args.no_retrieval:
-        val = store.subset(split.ids("val"))
+        query_store = store.subset(split.ids(args.split))
         settings = [("sequential", {})] + RETRIEVAL_SETTINGS
         out = []
         for name, params in settings:
             for aggregation in ("mean", "pooled"):
                 engine = SearchEngine(reference, make_index(name, **params), md, aggregation=aggregation)
-                results, _ = evaluate_queries(engine, val)
+                results, _ = evaluate_queries(engine, query_store)
                 out.append({"index": name, "params": " ".join(f"{k}={v}" for k, v in params.items()),
                             "aggregation": aggregation, "map": results["ap"].mean(),
                             "p_at_10": results["p_at_10"].mean(), "top1_species": results["top1_species"].mean(),
@@ -227,8 +233,8 @@ def main():
         base = ret[ret["index"] == "sequential"].set_index("aggregation")
         ret["map_change"] = ret["map"] - ret["aggregation"].map(base["map"])
         ret["top1_change"] = ret["top1_species"] - ret["aggregation"].map(base["top1_species"])
-        ret.to_csv(config.RESULTS_DIR / "indexes_val_retrieval.csv", index=False, float_format="%.6g")
-    print("Wrote results/indexes_val*.csv and recall plots")
+        ret.to_csv(config.RESULTS_DIR / f"indexes_{args.split}_retrieval.csv", index=False, float_format="%.6g")
+    print(f"Wrote results/indexes_{args.split}*.csv and recall plots")
 
 
 if __name__ == "__main__":
