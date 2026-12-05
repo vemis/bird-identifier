@@ -15,6 +15,7 @@ Streamlit reruns this whole script on every interaction, so:
 """
 
 import hashlib
+import io
 import math
 import tempfile
 import threading
@@ -22,6 +23,7 @@ from pathlib import Path
 
 import librosa
 import numpy as np
+import soundfile as sf
 import streamlit as st
 
 from birdid import config
@@ -82,12 +84,21 @@ def locks() -> dict:
 
 
 @st.cache_data(show_spinner=False, max_entries=500)
-def load_segment(xc_id: int, start_s: float, duration_s: float = config.WINDOW_S) -> np.ndarray:
-    """Decode only the matched window of a reference recording (small payload for the browser)."""
+def load_segment(xc_id: int, start_s: float, duration_s: float = config.WINDOW_S) -> bytes:
+    """Decode only the matched window of a reference recording (small payload for the browser),
+    at 32 kHz mono as Perch gets it, and return it as WAV bytes at its original level.
+
+    st.audio would rescale a NumPy array so its peak hits full scale (up to ~+30 dB on quiet
+    windows); bytes pass through unchanged. 32-bit float, because ~5% of recordings exceed
+    |1.0| after decoding and 16-bit PCM would clip them. Playback only: retrieval uses the
+    stored embeddings.
+    """
     metadata, _, _ = load_reference()
     audio, _ = librosa.load(audio_path(metadata, xc_id), sr=config.SAMPLE_RATE, mono=True,
                             offset=float(start_s), duration=duration_s)
-    return audio
+    buf = io.BytesIO()
+    sf.write(buf, audio, config.SAMPLE_RATE, format="WAV", subtype="FLOAT")
+    return buf.getvalue()
 
 
 # ---- helpers ----------------------------------------------------------------------------------
@@ -285,7 +296,7 @@ def show_results(engine: SearchEngine, result, embeddings, settings: dict, metad
                 w, ref_row, d = engine.best_window_pair(embeddings.vectors, xc_id)
                 start = float(reference.window_start_s[ref_row])
                 q_start = float(result.query_start_s[w])
-                st.audio(load_segment(xc_id, start), sample_rate=config.SAMPLE_RATE)
+                st.audio(load_segment(xc_id, start), format="audio/wav")
                 st.caption(f"Closest 5 s: yours {mmss(q_start)}–{mmss(q_start + 5)} ≈ "
                            f"theirs {mmss(start)}–{mmss(start + 5)} (d = {d:.3f})")
                 if st.toggle("Full recording", key=f"full.{xc_id}"):
