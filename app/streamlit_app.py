@@ -227,7 +227,11 @@ def sidebar(reference: EmbeddingStore) -> dict | None:
 
 def query_input() -> tuple[bytes, str] | None:
     """The uploaded audio file as (bytes, file name), or None."""
-    uploaded = st.file_uploader("Upload a bird recording", type=list(UPLOAD_TYPES))
+    # Streamlit puts a "+" (Add files) button next to the uploaded file, even for a single-file
+    # uploader, where it only replaces the file; it suggests several files can be loaded. Hide it,
+    # so a new query means removing the current file (x) first. The st-key-<key> class scopes the rule.
+    st.html('<style>.st-key-audio_upload button[aria-label="Add files"] {display: none;}</style>')
+    uploaded = st.file_uploader("Upload a bird recording", type=list(UPLOAD_TYPES), key="audio_upload")
     if uploaded is None:
         return None
     return uploaded.getvalue(), uploaded.name
