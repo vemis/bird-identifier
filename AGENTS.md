@@ -2,6 +2,8 @@
 
 This file provides guidance to AI coding agents (Claude Code, Codex, Cursor, Copilot, Gemini CLI, ...) and human contributors working with code in this repository. `CLAUDE.md` only imports this file, so edit this one.
 
+**Reference setup.** This file records the project owner's local state, and its concrete facts apply to the default dataset only: the 50 species in `scripts/species_central_europe_50.txt` × 50 xeno-canto recordings (2,500 files, downloaded October 2026), the embeddings, split and indexes built from it, and the results measured on them. This covers recording counts and ids, known data defects, window counts, split sizes, timings, distance counts, recall, mAP and the chosen default parameters, as well as hardware notes (GTX 1050). With a different dataset (other species, another `--max`, a fresh download, since xeno-canto changes over time) or different hardware, these numbers will not match, and the defaults were tuned on the reference setup, not on yours. Treat them as a documented reference run, not as a specification to check your data against. The code, commands, interfaces and evaluation rules apply to any dataset. Keep these facts as they are: do not rewrite them to match another dataset.
+
 ## Project
 
 Individual software project for the course NDBI034 Multimedia Retrieval (MFF UK, Prof. Tomáš Skopal), presented in person in January/February 2027. The result is a browser app that identifies a bird species from a sound recording by content-based similarity search: the user uploads an audio file and gets the most similar recordings from a reference collection, plus a species guess.
